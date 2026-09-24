@@ -20,7 +20,9 @@ namespace MultiTerminal.Controls
         private readonly Panel _contentArea;
         private readonly Panel _dirtyStrip;
         private readonly Label _dirtyLabel;
+        private readonly Button _popOutButton;
 #pragma warning restore CA2213
+        private readonly ToolTip _popOutButtonTip;
         private readonly TaskHudRenderer _taskHud;
         private readonly List<TabEntry> _tabs = new List<TabEntry>();
         private int _activeTabIndex;
@@ -42,6 +44,12 @@ namespace MultiTerminal.Controls
         /// Raised when a browser tab's close button is clicked.
         /// </summary>
         public event EventHandler<string> TabClosed;
+
+        /// <summary>
+        /// Raised when the pop-out button is clicked. TerminalDocument owns the actual
+        /// window-detach logic; this control only reports the request.
+        /// </summary>
+        public event EventHandler PopOutRequested;
 
         /// <summary>
         /// Gets the inner TaskHudRenderer (Tab 0) so callers can still call
@@ -74,6 +82,34 @@ namespace MultiTerminal.Controls
             };
             _tabStrip.Paint += OnTabStripPaint;
             _tabStrip.MouseClick += OnTabStripMouseClick;
+
+            // Pop-out button: detaches this whole tab container into its own top-level
+            // window (TerminalDocument owns the reparent/collapse logic). Added directly
+            // to the container (not _tabStrip) so it stays visible even when the strip
+            // auto-hides at 1 tab; z-order/parenting below puts it above everything else.
+            _popOutButton = new Button
+            {
+                Text = "⤤", // north-east arrow to corner, reads as "pop out"
+                Width = TabStripHeight,
+                Height = TabStripHeight,
+                FlatStyle = FlatStyle.Flat,
+                ForeColor = Color.Gainsboro,
+                BackColor = Color.FromArgb(30, 30, 30),
+                Cursor = Cursors.Hand,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                TabStop = false
+            };
+            _popOutButton.FlatAppearance.BorderSize = 0;
+            _popOutButton.Font = new Font(_popOutButton.Font.FontFamily, 10F);
+            _popOutButtonTip = new ToolTip();
+            _popOutButtonTip.SetToolTip(_popOutButton, "Pop out into its own window");
+            _popOutButton.Click += (s, e) => PopOutRequested?.Invoke(this, EventArgs.Empty);
+            void RepositionPopOutButton()
+            {
+                _popOutButton.Location = new Point(Math.Max(0, Width - _popOutButton.Width), 0);
+            }
+            Resize += (s, e) => RepositionPopOutButton();
+            RepositionPopOutButton();
 
             _contentArea = new Panel
             {
@@ -115,6 +151,8 @@ namespace MultiTerminal.Controls
             Controls.Add(_contentArea);
             Controls.Add(_tabStrip);
             Controls.Add(_dirtyStrip);
+            Controls.Add(_popOutButton);
+            _popOutButton.BringToFront();
 
             ResumeLayout(false);
 
@@ -568,6 +606,7 @@ namespace MultiTerminal.Controls
                     tab.Control?.Dispose();
                 }
                 _tabs.Clear();
+                _popOutButtonTip?.Dispose();
             }
             base.Dispose(disposing);
         }
