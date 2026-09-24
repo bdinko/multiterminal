@@ -47,6 +47,7 @@ namespace MultiTerminal.Docking
         private SplitContainer _terminalAgentSplitter;
         private SplitContainer _terminalHudSplitter;
         private EmbeddedAgentPanel _embeddedAgentPanel;
+        private Form _hudPopOutForm;
 #pragma warning restore CA2213
         private System.Windows.Forms.Timer _agentPanelSanityTimer;
         private MessageBroker _messageBroker;
@@ -660,6 +661,8 @@ namespace MultiTerminal.Docking
 
             // HUD is always visible — Panel2 never collapses
             _terminalHudSplitter.Panel2Collapsed = false;
+
+            _hudTabContainer.PopOutRequested += (s, e) => PopOutHud();
 
             // Apply saved HUD split ratio once the splitter has a valid height.
             _terminalHudSplitter.SizeChanged += OnHudSplitterSizeChanged;
@@ -1814,6 +1817,61 @@ namespace MultiTerminal.Docking
             }
             catch { }
             finally { _suppressSplitterEvents = prevSuppress; }
+        }
+
+        /// <summary>
+        /// Detaches the HUD tab container into its own top-level, freely resizable window,
+        /// collapsing the docked split so the terminal reclaims the freed space. Closing the
+        /// popped-out window re-docks the HUD instead of disposing it (see PopInHud).
+        /// </summary>
+        private void PopOutHud()
+        {
+            if (_isDisposing || _hudTabContainer == null || _terminalHudSplitter == null) return;
+
+            if (_hudPopOutForm != null)
+            {
+                // Already popped out — just bring it forward instead of re-detaching.
+                if (_hudPopOutForm.WindowState == FormWindowState.Minimized)
+                    _hudPopOutForm.WindowState = FormWindowState.Normal;
+                _hudPopOutForm.BringToFront();
+                _hudPopOutForm.Activate();
+                return;
+            }
+
+            _terminalHudSplitter.Panel2.Controls.Remove(_hudTabContainer);
+            _terminalHudSplitter.Panel2Collapsed = true;
+
+            var form = new Form
+            {
+                Text = string.IsNullOrEmpty(CustomTitle) ? "HUD" : $"HUD - {CustomTitle}",
+                StartPosition = FormStartPosition.CenterScreen,
+                Width = 1400,
+                Height = 900
+            };
+            _hudTabContainer.Dock = DockStyle.Fill;
+            form.Controls.Add(_hudTabContainer);
+            form.FormClosing += (s, e) => PopInHud();
+            _hudPopOutForm = form;
+            form.Show();
+        }
+
+        /// <summary>
+        /// Reverses PopOutHud: reparents the HUD tab container back into the docked split
+        /// and lets the (now-empty) pop-out window close and dispose itself normally.
+        /// </summary>
+        private void PopInHud()
+        {
+            if (_hudPopOutForm == null || _hudTabContainer == null) return;
+
+            _hudPopOutForm.Controls.Remove(_hudTabContainer);
+            _hudPopOutForm = null;
+
+            if (!_isDisposing && _terminalHudSplitter != null)
+            {
+                _terminalHudSplitter.Panel2Collapsed = false;
+                _terminalHudSplitter.Panel2.Controls.Add(_hudTabContainer);
+                ApplyHudSplitRatio(_hudSplitRatio);
+            }
         }
 
         /// <summary>Fired when user drags the agent panel splitter. Arg is the new ratio.</summary>
@@ -3628,6 +3686,13 @@ namespace MultiTerminal.Docking
                 // Prevent stray splitter events from saving bogus ratios during teardown
                 _isDisposing = true;
                 _suppressSplitterEvents = true;
+
+                // If the HUD is popped out, close that window too — Close() raises
+                // FormClosing, which runs PopInHud(); with _isDisposing already true it
+                // skips re-docking and just detaches _hudTabContainer so it (and its
+                // WebView2 controls) get disposed below with the rest of this document,
+                // instead of leaking an orphaned window.
+                _hudPopOutForm?.Close();
 
                 // Diagnostic: confirms whether the normal tab-close path reaches Dispose. If a tab
                 // is closed but this never logs, DockPanelSuite skipped Dispose and the ContentRemoved
